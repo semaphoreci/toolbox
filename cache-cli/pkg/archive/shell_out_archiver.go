@@ -2,7 +2,6 @@ package archive
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"fmt"
 	"io"
 	"os"
@@ -33,7 +32,12 @@ func (a *ShellOutArchiver) Compress(dst, src string) error {
 		return fmt.Errorf("error finding '%s': %v", src, err)
 	}
 
-	cmd := a.compressionCommand(dst, src)
+	format, err := configuredCompression()
+	if err != nil {
+		return err
+	}
+
+	cmd := a.compressionCommand(dst, src, format)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("error compressing %s: %s, %v", src, output, err)
@@ -49,7 +53,7 @@ func (a *ShellOutArchiver) Decompress(src string) (string, error) {
 		return filepath.FromSlash(restorationPath), err
 	}
 
-	restorationPath, err := a.findRestorationPath(src)
+	restorationPath, format, err := a.findRestorationPath(src)
 	if err != nil {
 		if metricErr := a.metricsManager.LogEvent(metrics.CacheEvent{Command: metrics.CommandRestore, Corrupt: true}); metricErr != nil {
 			log.Errorf("Error publishing corruption metric: %v", metricErr)
@@ -58,7 +62,7 @@ func (a *ShellOutArchiver) Decompress(src string) (string, error) {
 		return "", fmt.Errorf("error finding restoration path: %v", err)
 	}
 
-	cmd := a.decompressionCmd(restorationPath, src)
+	cmd := a.decompressionCmd(restorationPath, src, format)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		if metricErr := a.metricsManager.LogEvent(metrics.CacheEvent{Command: metrics.CommandRestore, Corrupt: true}); metricErr != nil {
@@ -71,21 +75,34 @@ func (a *ShellOutArchiver) Decompress(src string) (string, error) {
 	return restorationPath, nil
 }
 
-func (a *ShellOutArchiver) compressionCommand(dst, src string) *exec.Cmd {
+func (a *ShellOutArchiver) compressionCommand(dst, src string, format compression) *exec.Cmd {
+	args := []string{"-c", "-f", dst}
 	if filepath.IsAbs(src) {
-		return exec.Command("tar", "czPf", dst, src) // #nosec G204 -- command is literal "tar"; dst/src are cache paths, not user-controlled commands
+		args = append(args, "-P")
 	}
 
-	return exec.Command("tar", "czf", dst, src) // #nosec G204 -- command is literal "tar"; dst/src are cache paths, not user-controlled commands
+	if format == compressionZstd {
+		args = append(args, "--use-compress-program=zstd -T0")
+	} else {
+		args = append(args, "-z")
+	}
+
+	args = append(args, src)
+	return exec.Command("tar", args...) // #nosec G204 -- command is literal "tar"; dst/src are cache paths, not user-controlled commands
 }
 
-func (a *ShellOutArchiver) decompressionCmd(dst, tempFile string) *exec.Cmd {
-	flags := "xzf"
+func (a *ShellOutArchiver) decompressionCmd(dst, tempFile string, format compression) *exec.Cmd {
+	args := []string{"-x", "-f", tempFile, "-C", "."}
 	if filepath.IsAbs(dst) {
-		flags = "xzPf"
+		args = append(args, "-P")
 	}
 
-	args := []string{flags, tempFile, "-C", "."}
+	if format == compressionZstd {
+		args = append(args, "--use-compress-program=zstd -T0")
+	} else {
+		args = append(args, "-z")
+	}
+
 	if a.opts.IgnoreCollisions {
 		args = append(args, "--skip-old-files")
 	}
@@ -103,35 +120,35 @@ var isGNUTar = sync.OnceValue(func() bool {
 	return strings.Contains(string(output), "GNU tar")
 })
 
-func (a *ShellOutArchiver) findRestorationPath(src string) (string, error) {
+func (a *ShellOutArchiver) findRestorationPath(src string) (string, compression, error) {
 	// #nosec
 	file, err := os.Open(src)
 	if err != nil {
 		log.Errorf("error opening %s: %v", src, err)
-		return "", err
+		return "", "", err
 	}
 
 	// #nosec
 	defer file.Close()
 
-	gzipReader, err := gzip.NewReader(file)
+	reader, format, err := newCompressionReader(file, true)
 	if err != nil {
-		log.Errorf("error creating gzip reader: %v", err)
-		return "", err
+		log.Errorf("error creating decompression reader: %v", err)
+		return "", "", err
 	}
 
-	tr := tar.NewReader(gzipReader)
+	tr := tar.NewReader(reader)
 	header, err := tr.Next()
 	if err == io.EOF {
 		log.Warning("No files in archive.")
-		_ = gzipReader.Close()
-		return "", nil
+		_ = reader.Close()
+		return "", format, nil
 	}
 
 	if err != nil {
-		_ = gzipReader.Close()
-		return "", fmt.Errorf("error reading archive %s: %v", src, err)
+		_ = reader.Close()
+		return "", format, fmt.Errorf("error reading archive %s: %v", src, err)
 	}
 
-	return filepath.FromSlash(header.Name), gzipReader.Close()
+	return filepath.FromSlash(header.Name), format, reader.Close()
 }
