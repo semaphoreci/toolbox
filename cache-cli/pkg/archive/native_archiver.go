@@ -2,7 +2,6 @@ package archive
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"path/filepath"
 	"time"
 
-	pgzip "github.com/klauspost/pgzip"
 	"github.com/semaphoreci/toolbox/cache-cli/pkg/metrics"
 	log "github.com/sirupsen/logrus"
 )
@@ -44,10 +42,14 @@ func (a *NativeArchiver) Compress(dst, src string) error {
 	if err != nil {
 		return err
 	}
+	defer dstFile.Close()
 
-	// The order is 'tar > gzip > file'
-	gzipWriter := a.newGzipWriter(dstFile)
-	tarWriter := tar.NewWriter(gzipWriter)
+	compressionWriter, err := newCompressionWriter(dstFile, a.UseParallelism)
+	if err != nil {
+		return err
+	}
+	defer compressionWriter.Close()
+	tarWriter := tar.NewWriter(compressionWriter)
 
 	// We walk through every file in the specified path, adding them to the tar archive.
 	err = filepath.Walk(src, func(fileName string, fileInfo os.FileInfo, e error) error {
@@ -105,8 +107,8 @@ func (a *NativeArchiver) Compress(dst, src string) error {
 		return fmt.Errorf("error closing tar writer: %v", err)
 	}
 
-	if err := gzipWriter.Close(); err != nil {
-		return fmt.Errorf("error closing gzip writer: %v", err)
+	if err := compressionWriter.Close(); err != nil {
+		return fmt.Errorf("error closing compression writer: %v", err)
 	}
 
 	if err := dstFile.Close(); err != nil {
@@ -130,9 +132,9 @@ func (a *NativeArchiver) Decompress(src string) (string, error) {
 
 	defer srcFile.Close()
 
-	uncompressedStream, err := a.newGzipReader(srcFile)
+	uncompressedStream, _, err := newCompressionReader(srcFile, a.UseParallelism)
 	if err != nil {
-		log.Errorf("error creating gzip reader: %v", err)
+		log.Errorf("error creating decompression reader: %v", err)
 		a.publishCorruptionMetric()
 		return "", err
 	}
@@ -289,22 +291,6 @@ func (a *NativeArchiver) openFile(header *tar.Header, tarReader *tar.Reader) (*o
 	}
 
 	return outFile, nil
-}
-
-func (a *NativeArchiver) newGzipWriter(dstFile *os.File) io.WriteCloser {
-	if a.UseParallelism {
-		return pgzip.NewWriter(dstFile)
-	}
-
-	return gzip.NewWriter(dstFile)
-}
-
-func (a *NativeArchiver) newGzipReader(dstFile *os.File) (io.ReadCloser, error) {
-	if a.UseParallelism {
-		return pgzip.NewReader(dstFile)
-	}
-
-	return gzip.NewReader(dstFile)
 }
 
 func (a *NativeArchiver) publishCorruptionMetric() {

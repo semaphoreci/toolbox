@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"io/ioutil"
@@ -12,7 +13,78 @@ import (
 
 	"github.com/semaphoreci/toolbox/cache-cli/pkg/metrics"
 	assert "github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func Test__CompressionCompatibility(t *testing.T) {
+	for _, format := range []string{"", "gzip", "zstd"} {
+		t.Run("compression="+format, func(t *testing.T) {
+			for compressorType := range testArchiverTypes {
+				t.Run(compressorType, func(t *testing.T) {
+					t.Setenv("SEMAPHORE_CACHE_COMPRESSION", format)
+					t.Setenv("SEMAPHORE_CACHE_ARCHIVE_METHOD", compressorType)
+					compressor := NewArchiver(metrics.NewNoOpMetricsManager())
+					dir := t.TempDir()
+					src := filepath.Join(dir, "content")
+					dst := filepath.Join(dir, "cache")
+					content := bytes.Repeat([]byte("cached content\n"), 100000)
+					require.NoError(t, os.WriteFile(src, content, 0600))
+					require.NoError(t, compressor.Compress(dst, src))
+					require.NoError(t, os.Remove(src))
+
+					compressed, err := os.ReadFile(dst)
+					require.NoError(t, err)
+					if format == "zstd" {
+						require.True(t, bytes.HasPrefix(compressed, []byte{0x28, 0xb5, 0x2f, 0xfd}))
+						t.Setenv("SEMAPHORE_CACHE_COMPRESSION", "gzip")
+					} else {
+						require.True(t, bytes.HasPrefix(compressed, []byte{0x1f, 0x8b}))
+						t.Setenv("SEMAPHORE_CACHE_COMPRESSION", "zstd")
+					}
+
+					for restorerType := range testArchiverTypes {
+						t.Run("restore="+restorerType, func(t *testing.T) {
+							t.Setenv("SEMAPHORE_CACHE_ARCHIVE_METHOD", restorerType)
+							restorer := NewArchiver(metrics.NewNoOpMetricsManager())
+							restored, err := restorer.Decompress(dst)
+							require.NoError(t, err)
+							assert.Equal(t, src, restored)
+							got, err := os.ReadFile(src)
+							require.NoError(t, err)
+							assert.Equal(t, content, got)
+							require.NoError(t, os.Remove(src))
+						})
+					}
+				})
+			}
+		})
+	}
+}
+
+func Test__UnsupportedCompression(t *testing.T) {
+	runTestForAllArchiverTypes(t, false, func(archiverType string, archiver Archiver) {
+		t.Run(archiverType, func(t *testing.T) {
+			t.Setenv("SEMAPHORE_CACHE_COMPRESSION", "unsupported")
+			dir := t.TempDir()
+			src := filepath.Join(dir, "content")
+			require.NoError(t, os.WriteFile(src, []byte("content"), 0600))
+			err := archiver.Compress(filepath.Join(dir, "cache"), src)
+			require.ErrorContains(t, err, "unsupported SEMAPHORE_CACHE_COMPRESSION")
+		})
+	})
+}
+
+func Test__CorruptZstdArchive(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "cache")
+	require.NoError(t, os.WriteFile(src, []byte{0x28, 0xb5, 0x2f, 0xfd, 0xff}, 0600))
+	runTestForAllArchiverTypes(t, false, func(archiverType string, archiver Archiver) {
+		t.Run(archiverType, func(t *testing.T) {
+			t.Setenv("SEMAPHORE_CACHE_COMPRESSION", "gzip")
+			_, err := archiver.Decompress(src)
+			require.Error(t, err)
+		})
+	})
+}
 
 func Test__Compress(t *testing.T) {
 	runTestForAllArchiverTypes(t, false, func(archiverType string, archiver Archiver) {
@@ -485,15 +557,20 @@ var testArchiverTypes = map[string]archiverInitFn{
 }
 
 func runTestForAllArchiverTypes(t *testing.T, realMetrics bool, test func(string, Archiver)) {
-	for archiverType, initFn := range testArchiverTypes {
-		var metricsManager metrics.MetricsManager
-		if realMetrics {
-			metricsManager, _ = metrics.NewLocalMetricsBackend()
-		} else {
-			metricsManager = metrics.NewNoOpMetricsManager()
-		}
+	for _, format := range []string{"gzip", "zstd"} {
+		t.Run(format, func(t *testing.T) {
+			t.Setenv("SEMAPHORE_CACHE_COMPRESSION", format)
+			for archiverType, initFn := range testArchiverTypes {
+				var metricsManager metrics.MetricsManager
+				if realMetrics {
+					metricsManager, _ = metrics.NewLocalMetricsBackend()
+				} else {
+					metricsManager = metrics.NewNoOpMetricsManager()
+				}
 
-		archiver := initFn(metricsManager, ArchiverOptions{})
-		test(archiverType, archiver)
+				archiver := initFn(metricsManager, ArchiverOptions{})
+				test(archiverType, archiver)
+			}
+		})
 	}
 }
