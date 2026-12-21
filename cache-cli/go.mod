@@ -2,7 +2,7 @@ module github.com/semaphoreci/toolbox/cache-cli
 
 go 1.26.0
 
-toolchain go1.26.10
+toolchain go1.26.12
 
 require (
 	cloud.google.com/go/storage v1.56.0
