@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"runtime"
 
 	"github.com/klauspost/compress/zstd"
@@ -73,4 +74,19 @@ func newCompressionReader(src *os.File, parallel bool) (io.ReadCloser, compressi
 	}
 	reader, err := gzip.NewReader(src)
 	return reader, compressionGzip, err
+}
+
+func zstdBinaryAvailable() bool {
+	// Check if the zstd binary is available in the system PATH.
+	_, err := exec.LookPath("zstd")
+	return err == nil
+}
+
+func shellCompressionSupported(algorithm compression) bool {
+	switch algorithm {
+	case compressionGzip, compressionZstd:
+		return true
+	default:
+		return false
+	}
 }

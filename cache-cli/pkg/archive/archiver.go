@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"log"
 	"os"
 
 	"github.com/semaphoreci/toolbox/cache-cli/pkg/metrics"
@@ -28,6 +29,17 @@ func NewArchiverWithOptions(metricsManager metrics.MetricsManager, opts Archiver
 	case "native-parallel":
 		return NewNativeArchiverWithOptions(metricsManager, true, opts)
 	default:
-		return NewShellOutArchiverWithOptions(metricsManager, opts)
+		compression, err := configuredCompression()
+		if err != nil || compression != compressionZstd || zstdBinaryAvailable() {
+			// Either
+			// 1. we failed to check compression (because it is invalid), or
+			// 2. the configured compression is not zstd, or
+			// 3. the zstd binary is available
+			// regardless, we can use the shell archiver safely.
+			return NewShellOutArchiverWithOptions(metricsManager, opts)
+		} else {
+			log.Printf("Falling back to native archiver as zstd binary is not available")
+			return NewNativeArchiverWithOptions(metricsManager, false, opts)
+		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/semaphoreci/toolbox/cache-cli/pkg/metrics"
 	log "github.com/sirupsen/logrus"
 )
@@ -62,8 +63,7 @@ func (a *ShellOutArchiver) Decompress(src string) (string, error) {
 		return "", fmt.Errorf("error finding restoration path: %v", err)
 	}
 
-	cmd := a.decompressionCmd(restorationPath, src, format)
-	output, err := cmd.CombinedOutput()
+	output, err := a.runDecompressionCommand(restorationPath, src, format)
 	if err != nil {
 		if metricErr := a.metricsManager.LogEvent(metrics.CacheEvent{Command: metrics.CommandRestore, Corrupt: true}); metricErr != nil {
 			log.Errorf("Error publishing corruption metric: %v", metricErr)
@@ -91,23 +91,74 @@ func (a *ShellOutArchiver) compressionCommand(dst, src string, format compressio
 	return exec.Command("tar", args...) // #nosec G204 -- command is literal "tar"; dst/src are cache paths, not user-controlled commands
 }
 
-func (a *ShellOutArchiver) decompressionCmd(dst, tempFile string, format compression) *exec.Cmd {
-	args := []string{"-x", "-f", tempFile, "-C", "."}
+func (a *ShellOutArchiver) runDecompressionCommand(dst, tempFile string, format compression) ([]byte, error) {
+	args := []string{"-x", "-C", "."}
 	if filepath.IsAbs(dst) {
 		args = append(args, "-P")
 	}
-
-	if format == compressionZstd {
-		args = append(args, "--use-compress-program=zstd -T0")
-	} else {
-		args = append(args, "-z")
-	}
-
 	if a.opts.IgnoreCollisions {
 		args = append(args, "--skip-old-files")
 	}
 
-	return exec.Command("tar", args...) // #nosec G204 -- command is literal "tar"; tempFile is internal temp path
+	switch format {
+	case compressionZstd:
+		untarCmd := exec.Command("tar", args...) // #nosec G204 -- command is literal "tar"
+
+		// Zstd needs to have the zstd binary available for decompression, but
+		// if not, we can fall back to the internal implementation.
+		if zstdBinaryAvailable() {
+			// Not all tar implementations support the --use-compress-program
+			// option, so pipe it in for compatibility
+			decompressCmd := exec.Command("zstd", "-c", "-d", "-T0", tempFile) // #nosec G204 -- command is literal "zstd"; tempFile is internal temp path
+
+			r, w := io.Pipe()
+			untarCmd.Stdin = r
+			decompressCmd.Stdout = w
+
+			err := decompressCmd.Start()
+			if err != nil {
+				return nil, fmt.Errorf("error starting zstd command: %v", err)
+			}
+
+			decompressCmdErr := make(chan error, 1)
+
+			go func() {
+				defer w.Close()
+				decompressCmdErr <- decompressCmd.Wait()
+			}()
+			output, err := untarCmd.CombinedOutput()
+			r.Close() // Close the reader to signal EOF to the zstd command
+
+			if err != nil {
+				decompressCmd.Process.Kill()
+				_ = <-decompressCmdErr
+				return output, fmt.Errorf("error running tar command: %s, %v", string(output), err)
+			}
+			if decompressErr := <-decompressCmdErr; decompressErr != nil {
+				return output, fmt.Errorf("error running zstd command: %v", decompressErr)
+			}
+			return output, nil
+		} else {
+			file, err := os.Open(tempFile)
+			if err != nil {
+				return nil, fmt.Errorf("error opening temp file: %s, %v", tempFile, err)
+			}
+			defer file.Close()
+			zstReader, err := zstd.NewReader(file)
+			if err != nil {
+				return nil, fmt.Errorf("error creating zstd reader: %v", err)
+			}
+			defer zstReader.Close()
+			untarCmd.Stdin = zstReader
+
+			return untarCmd.CombinedOutput()
+		}
+	case compressionGzip:
+		args = append(args, "-f", tempFile)
+		return exec.Command("tar", args...).CombinedOutput() // #nosec G204 -- command is literal "tar"; tempFile is internal temp path
+	default:
+		return nil, fmt.Errorf("Unsupported compression format: %v", format)
+	}
 }
 
 var isGNUTar = sync.OnceValue(func() bool {
