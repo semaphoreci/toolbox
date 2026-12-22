@@ -1,18 +1,24 @@
 function checksum() {
-DIST=$(uname)
+  local dist digest input
+  dist=$(uname)
+  input=${1:-/dev/stdin}
+  if [[ $input == - ]]; then
+    input=/dev/stdin
+  fi
 
-case $DIST in
-  Darwin)
-    md5 $1 | tr -d " " | awk -F= {'print $2'}
-    ;;
-  Linux)
-    md5sum $1 | awk '{ print $1 }'
-   ;;
-  *)
-    echo "Unsupported distro $DIST"
-    exit 1
-  ;;
-esac
+  case $dist in
+    Darwin)
+      md5 -q < "$input"
+      ;;
+    Linux)
+      digest=$(md5sum < "$input") || return 1
+      printf '%s\n' "${digest%% *}"
+      ;;
+    *)
+      echo "Unsupported distro $dist"
+      exit 1
+      ;;
+  esac
 }
 
 export -f checksum
