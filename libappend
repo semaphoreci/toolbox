@@ -1,0 +1,24 @@
+# Appends content to a file, always starting on a new line.
+#
+# Usage: ensure_append_on_new_line <path> <content>
+#
+# The content always ends with a newline, so a later append to the same file also
+# starts on a new line, even if it does not use this function.
+#
+# If the file cannot be read, a newline is always added before the content,
+# because there is no way to check for it. This can leave a blank line.
+#
+# Returns 0 on success and 1 if the content cannot be written.
+function ensure_append_on_new_line() {
+  local file=$1
+  local content=$2
+  local before=""
+
+  if [ -s "$file" ]; then
+    if [ ! -r "$file" ] || [ -n "$(tail -c 1 "$file")" ]; then
+      before=$'\n'
+    fi
+  fi
+
+  printf '%s%s\n' "$before" "$content" >> "$file"
+}

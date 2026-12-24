@@ -482,6 +482,7 @@ blocks:
                 - tests/sem-semantic-release.bats
                 - tests/system_metrics_collector.bats
                 - tests/libcheckout_slow_retry.bats
+                - tests/libappend.bats
                 - tests/install_toolbox.bats
                 - tests/install_self_hosted_toolbox.bats
           commands:
@@ -565,6 +566,7 @@ blocks:
                 - tests/artifacts.bats
                 - tests/test-results.bats
                 - tests/libcheckout_slow_retry.bats
+                - tests/libappend.bats
                 - tests/install_toolbox.bats
                 - tests/install_self_hosted_toolbox.bats
           commands:
@@ -714,6 +716,7 @@ blocks:
                 - tests/toolbox_metrics.bats
                 - tests/toolbox_env_var.bats
                 - tests/libcheckout_slow_retry.bats
+                - tests/libappend.bats
                 - tests/install_toolbox.bats
                 - tests/install_self_hosted_toolbox.bats
                 - tests/sem_service_mysql.bats
