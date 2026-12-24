@@ -19,13 +19,16 @@ case $DIST in
   ;;
 esac
 
-cat << EOF >> ~/.ssh/config
-Host bitbucket.org
+if ! source ~/.toolbox/libappend; then
+  echo "Error loading $HOME/.toolbox/libappend"
+  exit 1
+fi
+
+ensure_append_on_new_line ~/.ssh/config "Host bitbucket.org
   HostName ssh.bitbucket.org
 Host github.com bitbucket.org ssh.bitbucket.org
   StrictHostKeyChecking no
-  UserKnownHostsFile=/dev/null
-EOF
+  UserKnownHostsFile=/dev/null"
 
 install_cmd() {
   local cmd=$@
@@ -37,7 +40,7 @@ install_cmd() {
 }
 log_install_status() {
   local component=${1:-"toolbox"}
-  echo "toolboxerror,component='${component}' value=1" >> /tmp/toolbox_metrics
+  ensure_append_on_new_line /tmp/toolbox_metrics "toolboxerror,component='${component}' value=1"
 }
 
 install_cmd ln -sf ~/.toolbox/retry $INSTALL_PATH/retry

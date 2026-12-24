@@ -19,6 +19,11 @@ case $DIST in
   ;;
 esac
 
+if ! source ~/.toolbox/libappend; then
+  echo "Error loading $HOME/.toolbox/libappend"
+  exit 1
+fi
+
 install_cmd() {
   local cmd=$@
   if [ `whoami` == 'root' ]; then
@@ -100,7 +105,10 @@ BITBUCKET_SSH_MARKER="# Semaphore toolbox: route Bitbucket SSH to ssh.bitbucket.
 if grep -qF "$BITBUCKET_SSH_MARKER" ~/.ssh/config 2>/dev/null; then
   echo "Bitbucket SSH routing is already in $HOME/.ssh/config"
 else
-  printf '\n%s\nHost bitbucket.org\n  HostName ssh.bitbucket.org\n  HostKeyAlias bitbucket.org\n' "$BITBUCKET_SSH_MARKER" >> ~/.ssh/config
+  ensure_append_on_new_line ~/.ssh/config "$BITBUCKET_SSH_MARKER
+Host bitbucket.org
+  HostName ssh.bitbucket.org
+  HostKeyAlias bitbucket.org"
 fi
 
-source ~/.toolbox/toolbox && echo 'source ~/.toolbox/toolbox' >> ~/.bash_profile
+source ~/.toolbox/toolbox && ensure_append_on_new_line ~/.bash_profile 'source ~/.toolbox/toolbox'

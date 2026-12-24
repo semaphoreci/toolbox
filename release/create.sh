@@ -157,7 +157,7 @@ self_hosted::create_initial_content() {
   cp ~/$SEMAPHORE_GIT_DIR/self-hosted-toolbox /tmp/self-hosted-Darwin-arm/toolbox/toolbox
 
   # Linux/Darwin inclusions
-  inclusions=(libcheckout libchecksum retry)
+  inclusions=(libappend libcheckout libchecksum retry)
   for inclusion in "${inclusions[@]}"; do
     cp ~/$SEMAPHORE_GIT_DIR/${inclusion} /tmp/self-hosted-Linux/toolbox/
     cp ~/$SEMAPHORE_GIT_DIR/${inclusion} /tmp/self-hosted-Linux-arm/toolbox/
